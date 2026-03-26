@@ -1,4 +1,7 @@
+'use client';
+
 import { useState, useEffect } from 'react';
+import { supabase } from '@/lib/supabase';
 import { motion } from 'framer-motion';
 import { 
   User, 
@@ -19,27 +22,108 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 
 export default function MembershipDashboard() {
-  const [mounted, setMounted] = useState(false);
+  const [memberData, setMemberData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setMounted(true);
+    const fetchMemberData = async () => {
+      try {
+        const userId = localStorage.getItem('arifac_user_id');
+        if (!userId) {
+          setLoading(false);
+          return;
+        }
+
+        const { data: dataList, error } = await supabase
+          .from('users')
+          .select(`
+            full_name,
+            designation,
+            email,
+            mobile,
+            username,
+            organisations (
+              name
+            ),
+            membership_applications (
+              id,
+              status,
+              created_at,
+              application_type
+            )
+          `)
+          .eq('id', userId);
+
+        if (error) throw error;
+        const data = dataList?.[0];
+
+        if (data) {
+          console.log('User identity confirmed for:', data.username);
+          const org = Array.isArray(data.organisations) ? data.organisations[0] : data.organisations;
+          const apps = data.membership_applications || [];
+          
+          setMemberData({
+            name: data.full_name,
+            organisation: org?.name || 'N/A',
+            email: data.email,
+            mobile: data.mobile || 'N/A',
+            designation: data.designation || 'Member',
+            membershipId: apps[0]?.id?.split('-')[0].toUpperCase() || 'PENDING',
+            memberSince: data.membership_applications?.[0]?.created_at 
+              ? new Date(data.membership_applications[0].created_at).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric'
+                })
+              : 'N/A',
+            expiryDate: data.membership_applications?.[0]?.created_at
+              ? new Date(new Date(data.membership_applications[0].created_at).setFullYear(new Date(data.membership_applications[0].created_at).getFullYear() + 1)).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric'
+                })
+              : 'N/A',
+            status: data.membership_applications?.[0]?.status || 'Pending',
+            type: data.membership_applications?.[0]?.application_type || 'Industry Member',
+            daysLeft: data.membership_applications?.[0]?.created_at
+              ? Math.ceil((new Date(new Date(data.membership_applications[0].created_at).setFullYear(new Date(data.membership_applications[0].created_at).getFullYear() + 1)).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
+              : 0
+          });
+        }
+      } catch (err) {
+        // Silently fail or handle UI state
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchMemberData();
   }, []);
 
-  if (!mounted) return null;
+  if (loading) {
+    return (
+      <main className="bg-[#050505] min-h-screen font-sans text-white flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
+          <p className="text-gray-400 font-medium animate-pulse">Loading Member Profile...</p>
+        </div>
+      </main>
+    );
+  }
 
-  // Mock member data - In a real app, this would come from a session or API
-  const memberData = {
-    name: "Avanish Singh",
-    organisation: "ICICI Bank",
-    email: "avanish@example.com",
-    mobile: "+91 98765 43210",
-    designation: "Compliance Officer",
-    membershipId: "ARI-2024-0892",
-    memberSince: "March 23, 2026",
-    expiryDate: "March 22, 2027",
-    status: "Active",
-    type: "Industry Member (Pre-approved)"
-  };
+  if (!memberData) {
+    return (
+      <main className="bg-[#050505] min-h-screen font-sans text-white flex items-center justify-center">
+        <div className="text-center">
+          <h1 className="text-2xl font-bold mb-4">No Membership Found</h1>
+          <p className="text-gray-400 mb-8">Please complete your registration to access the dashboard.</p>
+          <Link href="/membership/register/form-a" className="px-8 py-3 rounded-xl bg-blue-600 font-bold">
+            Complete Registration
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="bg-[#050505] min-h-screen font-sans text-white overflow-x-hidden">
@@ -62,7 +146,7 @@ export default function MembershipDashboard() {
               className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-sm font-medium mb-4"
             >
               <ShieldCheck className="w-4 h-4" />
-              Verified ARIFAC Member
+              {memberData.status === 'approved' ? 'Verified ARIFAC Member' : 'Application Status: ' + memberData.status}
             </motion.div>
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
               <motion.div
@@ -87,7 +171,7 @@ export default function MembershipDashboard() {
                   <ExternalLink className="w-4 h-4" />
                   View Public Profile
                 </button>
-                <Link href="/login" className="px-6 py-3 rounded-xl bg-red-500/20 border border-red-500/30 text-red-400 hover:bg-red-500/30 transition-colors flex items-center gap-2 text-sm font-semibold">
+                <Link href="/login" onClick={() => localStorage.removeItem('arifac_user_id')} className="px-6 py-3 rounded-xl bg-red-500/20 border border-red-500/30 text-red-400 hover:bg-red-500/30 transition-colors flex items-center gap-2 text-sm font-semibold">
                   <LogOut className="w-4 h-4" />
                   Sign Out
                 </Link>
@@ -192,7 +276,7 @@ export default function MembershipDashboard() {
                       Download your official ARIFAC membership certificate. This document verifies your institution's commitment to AML/CFT standards.
                     </p>
                     
-                    <div className="flex flex-wrap gap-4">
+                    <div className="flex wrap gap-4">
                       <button className="px-8 py-3 rounded-xl bg-white text-black font-bold hover:bg-gray-100 transition-colors flex items-center gap-2">
                         <Download className="w-5 h-5" />
                         Download PDF
@@ -226,10 +310,10 @@ export default function MembershipDashboard() {
                   <div className="space-y-4">
                     <div className="flex justify-between items-end mb-2">
                       <span className="text-gray-400">Renewal Progress</span>
-                      <span className="text-sm font-bold text-blue-400">365 Days Left</span>
+                      <span className="text-sm font-bold text-blue-400">{memberData.daysLeft} Days Left</span>
                     </div>
                     <div className="w-full h-2 bg-white/5 rounded-full overflow-hidden">
-                      <div className="w-full h-full bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full" />
+                      <div className="w-full h-full bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full" style={{ width: `${Math.min(100, Math.max(0, (memberData.daysLeft / 365) * 100))}%` }} />
                     </div>
                     
                     <div className="grid grid-cols-2 gap-4 mt-8">
@@ -265,12 +349,16 @@ export default function MembershipDashboard() {
                       <p className="font-semibold text-lg">{memberData.type}</p>
                     </div>
                     
-                    <div className="p-4 rounded-2xl bg-green-500/5 border border-green-500/10 flex items-center justify-between">
+                    <div className={`p-4 rounded-2xl ${memberData.status === 'approved' ? 'bg-green-500/5 border-green-500/10' : 'bg-amber-500/5 border-amber-500/10'} border flex items-center justify-between`}>
                       <div className="flex items-center gap-3">
-                        <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                        <span className="font-bold text-green-500">Active Membership</span>
+                        <div className={`w-2 h-2 rounded-full ${memberData.status === 'approved' ? 'bg-green-500' : 'bg-amber-500'} animate-pulse`} />
+                        <span className={`font-bold ${memberData.status === 'approved' ? 'text-green-500' : 'text-amber-500'}`}>
+                          {memberData.status === 'approved' ? 'Active Membership' : 'Under Review'}
+                        </span>
                       </div>
-                      <span className="text-xs bg-green-500/10 text-green-500 px-2 py-1 rounded-md border border-green-500/20">VERIFIED</span>
+                      <span className={`text-xs ${memberData.status === 'approved' ? 'bg-green-500/10 text-green-500 border-green-500/20' : 'bg-amber-500/10 text-amber-500 border-amber-500/20'} px-2 py-1 rounded-md border uppercase`}>
+                        {memberData.status}
+                      </span>
                     </div>
                   </div>
                 </motion.div>

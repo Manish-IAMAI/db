@@ -15,6 +15,7 @@ function PaymentContent() {
     const searchParams = useSearchParams();
 
     // Get pre-selected course from URL params or default to L1
+    const paymentType = searchParams.get('type') || 'certification';
     const preSelectedLevel = searchParams.get('level') || 'L1';
     const preSelectedCourse = certificationLevels.find(c => c.level === preSelectedLevel) || certificationLevels[0];
 
@@ -50,8 +51,12 @@ function PaymentContent() {
                 formData.expiry === '12/30' &&
                 formData.cvv === '111'
             ) {
-                markCourseAsPaid(selectedCourse.level);
-                router.push('/lms/dashboard');
+                if (paymentType === 'membership') {
+                    router.push('/membership/dashboard');
+                } else {
+                    markCourseAsPaid(selectedCourse.level);
+                    router.push('/lms/dashboard');
+                }
             } else {
                 setError('Transaction Failed: Invalid card details. Use Setup: 1234567890 | 12/30 | 111');
                 setIsLoading(false);
@@ -80,15 +85,24 @@ function PaymentContent() {
                         <div className="space-y-4">
                             <div className="flex justify-between items-start pb-4 border-b border-white/10">
                                 <div>
-                                    <h3 className="font-semibold">{selectedCourse.level} Certification</h3>
-                                    <p className="text-xs text-gray-400">{selectedCourse.title}</p>
+                                    {paymentType === 'membership' ? (
+                                        <>
+                                            <h3 className="font-semibold">ARIFAC Membership</h3>
+                                            <p className="text-xs text-gray-400">Industry Member — Annual</p>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <h3 className="font-semibold">{selectedCourse.level} Certification</h3>
+                                            <p className="text-xs text-gray-400">{selectedCourse.title}</p>
+                                        </>
+                                    )}
                                 </div>
-                                <span className="font-mono">{formatPrice(selectedCourse.price)}</span>
+                                <span className="font-mono">{paymentType === 'membership' ? formatPrice(10000) : formatPrice(selectedCourse.price)}</span>
                             </div>
 
                             <div className="flex justify-between items-center text-sm text-gray-400">
                                 <span>Subtotal</span>
-                                <span>{formatPrice(selectedCourse.price)}</span>
+                                <span>{paymentType === 'membership' ? formatPrice(10000) : formatPrice(selectedCourse.price)}</span>
                             </div>
                             <div className="flex justify-between items-center text-sm text-gray-400">
                                 <span>Tax (18% GST)</span>
@@ -100,7 +114,7 @@ function PaymentContent() {
                     <div className="mt-8 pt-4 border-t border-white/10">
                         <div className="flex justify-between items-center mb-1">
                             <span className="text-lg font-bold">Total Due</span>
-                            <span className="text-2xl font-bold text-accent">{formatPrice(selectedCourse.price)}</span>
+                            <span className="text-2xl font-bold text-accent">{paymentType === 'membership' ? formatPrice(10000) : formatPrice(selectedCourse.price)}</span>
                         </div>
                         <div className="flex items-center gap-2 text-xs text-blue-400 mt-4 bg-blue-400/10 p-2 rounded w-fit">
                             <LogoMark className="w-4 h-4 relative" />
@@ -124,7 +138,8 @@ function PaymentContent() {
                     )}
 
                     <form onSubmit={handleSubmit} className="space-y-6">
-                        {/* Course Selection */}
+                        {/* Course Selection — hidden for membership payments */}
+                        {paymentType !== 'membership' && (
                         <div>
                             <label className="text-xs font-semibold uppercase text-gray-500 mb-1 block">Select Certification Course</label>
                             <div className="relative">
@@ -143,6 +158,7 @@ function PaymentContent() {
                             </div>
                             <p className="text-xs text-gray-500 mt-2">{selectedCourse.targetAudience}</p>
                         </div>
+                        )}
 
                         <div className="space-y-4">
                             <div>
@@ -216,7 +232,9 @@ function PaymentContent() {
                                     Processing Payment...
                                 </>
                             ) : (
-                                `Pay ${formatPrice(selectedCourse.price)} & Access Course`
+                                paymentType === 'membership'
+                                    ? `Pay ${formatPrice(10000)} & Activate Membership`
+                                    : `Pay ${formatPrice(selectedCourse.price)} & Access Course`
                             )}
                         </button>
                     </form>

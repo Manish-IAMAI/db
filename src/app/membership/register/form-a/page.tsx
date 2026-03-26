@@ -8,6 +8,8 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { useSearchParams } from 'next/navigation';
 
+import { supabase } from '@/lib/supabase';
+
 // Data
 const PRIMARY_SECTORS = [
   "Banking", "NBFC", "Payments & Forex", "Insurance", "Securities & Capital Markets",
@@ -42,6 +44,7 @@ const IDENTIFIER_TYPES = [
 function RegistrationFormContent() {
   const searchParams = useSearchParams();
   const prefilledOrg = searchParams.get('org') || '';
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     // Section 1
     salutation: '', fullName: '', designation: '', countryCode: '+91', mobile: '', email: '', username: '', password: '',
@@ -85,53 +88,113 @@ function RegistrationFormContent() {
     }));
   };
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     
     try {
-      const orderId = `ORD-${Date.now()}`;
-      const response = await fetch('/api/ccavenue/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: '5000.00', // Mock amount for demonstration
-          orderId,
-          billingName: formData.fullName,
-          billingAddress: formData.registeredAddress,
-          billingEmail: formData.email,
-          billingTel: formData.mobile
+      // 1. Get or Create Organisation (Avoiding ON CONFLICT issues if constraints are missing)
+      let orgData: any;
+      const { data: orgsFound, error: findOrgError } = await supabase
+        .from('organisations')
+        .select('*')
+        .eq('name', formData.orgName)
+        .limit(1);
+
+      if (findOrgError) throw findOrgError;
+      const existingOrg = orgsFound?.[0];
+
+      if (existingOrg) {
+        orgData = existingOrg;
+        // Update existing org with new details
+        const { data: updatedOrgData, error: updateOrgError } = await supabase
+          .from('organisations')
+          .update({
+            registered_address: formData.registeredAddress,
+            website: formData.orgWebsite,
+            sector: formData.primarySector,
+            entity_type: formData.entityType,
+            regulated_entity: formData.isRegulated === 'Yes',
+            identifier_type: formData.identifierType,
+            identifier_value: formData.identifierNumber,
+            fiu_registration_number: formData.fiuRegNumber
+          })
+          .eq('id', existingOrg.id)
+          .select();
+        
+        if (updateOrgError) throw updateOrgError;
+        orgData = updatedOrgData?.[0];
+      } else {
+        const { data: newOrgData, error: createOrgError } = await supabase
+          .from('organisations')
+          .insert({
+            name: formData.orgName,
+            registered_address: formData.registeredAddress,
+            website: formData.orgWebsite,
+            sector: formData.primarySector,
+            entity_type: formData.entityType,
+            regulated_entity: formData.isRegulated === 'Yes',
+            identifier_type: formData.identifierType,
+            identifier_value: formData.identifierNumber,
+            fiu_registration_number: formData.fiuRegNumber
+          })
+          .select();
+
+        if (createOrgError) throw createOrgError;
+        orgData = newOrgData?.[0];
+      }
+
+      // 2. Create/Update User (Authorised Representative) - Upsert by email
+      const { data: userDataList, error: userError } = await supabase
+        .from('users')
+        .upsert({
+          organisation_id: orgData.id,
+          full_name: formData.fullName,
+          designation: formData.designation,
+          email: formData.email,
+          mobile: formData.countryCode + formData.mobile,
+          username: formData.username,
+          password_hash: formData.password, // Note: Should be hashed in production
+          is_primary: true
+        }, { onConflict: 'email' })
+        .select();
+
+      if (userError) {
+        throw userError;
+      }
+      
+      const userData = userDataList?.[0];
+
+      // 3. Create Membership Application (Always new application for this demo)
+      const { data: appDataList, error: appError } = await supabase
+        .from('membership_applications')
+        .insert({
+          organisation_id: orgData.id,
+          user_id: userData.id,
+          application_type: 'Industry Member',
+          status: 'pending',
+          aum_range: formData.turnoverOrAum,
+          is_iamai_member: formData.industryMemberships.includes('IAMAI'),
+          is_iba_member: formData.industryMemberships.includes('IBA')
         })
-      });
+        .select();
 
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to initiate payment');
+      if (appError) {
+        // If it's a duplicate application, we might ignore it or show success anyway
+        if (appError.code !== '23505') throw appError;
+      }
 
-      // Create and submit hidden form to CCAvenue
-      const form = document.createElement('form');
-      form.method = 'POST';
-      form.action = data.postUrl;
+      // Store user ID for session simulation
+      localStorage.setItem('arifac_user_id', userData.id);
 
-      const encRequestInput = document.createElement('input');
-      encRequestInput.type = 'hidden';
-      encRequestInput.name = 'encRequest';
-      encRequestInput.value = data.encRequest;
-      form.appendChild(encRequestInput);
-
-      const accessCodeInput = document.createElement('input');
-      accessCodeInput.type = 'hidden';
-      accessCodeInput.name = 'access_code';
-      accessCodeInput.value = data.accessCode;
-      form.appendChild(accessCodeInput);
-
-      document.body.appendChild(form);
-      form.submit();
-
-    } catch (err) {
-      console.error("Payment initiation error:", err);
-      alert('Error initiating payment. Please check your console for details.');
+      // 4. Redirect to Payment
+      window.location.href = '/payment?type=membership';
+    } catch (error: any) {
+      const errorMessage = error.message || 'Failed to submit registration';
+      const errorDetails = error.details || error.hint || 'Check your internet connection or contact support.';
+      
+      alert(`Registration Failed!\n\nError: ${errorMessage}\n\nDetails: ${errorDetails}`);
+    } finally {
       setIsSubmitting(false);
     }
   };
@@ -475,17 +538,9 @@ function RegistrationFormContent() {
           <div className="flex justify-end pt-4 border-t border-gray-200">
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center justify-center bg-[#0066cc] text-white px-10 py-4 rounded-full font-bold text-lg hover:bg-[#0077ed] hover:shadow-xl hover:shadow-blue-500/20 transition-all transform hover:-translate-y-0.5 disabled:opacity-70 disabled:cursor-not-allowed"
+              className="inline-flex items-center justify-center bg-[#0066cc] text-white px-10 py-4 rounded-full font-bold text-lg hover:bg-[#0077ed] hover:shadow-xl hover:shadow-blue-500/20 transition-all transform hover:-translate-y-0.5"
             >
-              {isSubmitting ? (
-                <>
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin mr-3" />
-                  Processing...
-                </>
-              ) : (
-                'Proceed to Payment'
-              )}
+              Proceed to Payment
             </button>
           </div>
 
